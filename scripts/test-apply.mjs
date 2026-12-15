@@ -101,6 +101,10 @@ const parsed = await parseFile(path.join(music, 'Real Artist - Real Title.wav'),
 check('tags were written to the file', parsed.common.title === 'Real Title' && parsed.common.artist === 'Real Artist' && parsed.common.album === 'Real Album', JSON.stringify({ t: parsed.common.title, a: parsed.common.artist, al: parsed.common.album }));
 check('library entry updated in place', first.body.library.tracks.some((t) => t.id === 'Real Artist - Real Title.wav' && t.title === 'Real Title' && t.tagged === true), JSON.stringify(first.body.library.tracks));
 
+const repeat = await post('/api/apply', { id: 'Real Artist - Real Title.wav', title: 'Real Title', artist: 'Real Artist', rename: true });
+check('re-applying the same artist/title keeps the current path (no new suffix)', repeat.body.newId === 'Real Artist - Real Title.wav' && repeat.body.renamed === false, JSON.stringify({ newId: repeat.body.newId, renamed: repeat.body.renamed }));
+check('same-name re-apply does not create a suffixed duplicate', !(await fs.readdir(music)).some((name) => name.startsWith('Real Artist - Real Title (2)')));
+
 const second = await post('/api/apply', { id: 'other.wav', title: 'Real Title', artist: 'Real Artist', rename: true });
 check('name collision gets a " (2)" suffix', second.body.newId === 'Real Artist - Real Title (2).wav', 'newId=' + second.body.newId);
 
@@ -110,6 +114,14 @@ check('renamed file exists in the subdirectory', await fs.access(path.join(music
 
 const noRename = await post('/api/apply', { id: 'Real Artist - Real Title (2).wav', title: 'Later', artist: 'Someone', rename: false });
 check('rename:false updates tags without moving the file', noRename.body.renamed === false && noRename.body.newId === 'Real Artist - Real Title (2).wav', 'newId=' + noRename.body.newId);
+
+const repeatSuffixed = await post('/api/apply', { id: 'Real Artist - Real Title (2).wav', title: 'Real Title', artist: 'Real Artist', rename: true });
+check('re-applying metadata to a suffixed file keeps that suffixed file', repeatSuffixed.body.newId === 'Real Artist - Real Title (2).wav' && repeatSuffixed.body.renamed === false, JSON.stringify({ newId: repeatSuffixed.body.newId, renamed: repeatSuffixed.body.renamed }));
+
+const caseOnly = await post('/api/apply', { id: 'sub/Person - Nested.wav', title: 'nested', artist: 'person', rename: true });
+check('case-only rename succeeds on a case-insensitive filesystem', caseOnly.body.newId === 'sub/person - nested.wav' && caseOnly.body.renamed === true, JSON.stringify({ newId: caseOnly.body.newId, renamed: caseOnly.body.renamed }));
+const caseAgain = await post('/api/apply', { id: 'sub/person - nested.wav', title: 'nested', artist: 'person', rename: true });
+check('re-applying after the case-only rename stays put', caseAgain.body.newId === 'sub/person - nested.wav' && caseAgain.body.renamed === false, JSON.stringify({ newId: caseAgain.body.newId, renamed: caseAgain.body.renamed }));
 
 const escape = await post('/api/apply', { id: '../outside.wav', title: 'x' });
 check('path escape → 403', escape.status === 403, 'status=' + escape.status);

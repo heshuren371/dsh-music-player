@@ -2734,3 +2734,40 @@ test-mv 既有 caps 直出测试保持。36 套全绿。
 - 源码无 `console.log/debug` 死日志、无未引用导出；`console.info/error` 均为运行诊断保留。
 
 门禁：36 套全绿；review 子代理指出的 CSS 级联盲点、safe 重复、caps 过度乐观均已加断言。
+
+## 5.72 第 62 轮 —— 同名重命名自吃后缀 / 状态写盘失败上证 / picker 封面缓存 / 暂停停表
+
+维度：换库与写盘的失败面 + 客户端交互。基线：本轮开始时 36 套全绿，下列四条均可复现。
+
+- `POST /api/apply` 对已是 `Artist - Title.wav` 的曲目再应用同 title/artist（`rename:true`）会
+  变成 `...(2).wav`，再应用又变成 `(3)`：`uniqueTargetPath` 把自己当成碰撞。仅大小写改名同理。
+  修：`uniqueTargetPath` 接受 `currentPath`，同 dev/ino 的候选不算碰撞；`apply` 传入 `track.path`
+  （`src/host.ts:2373`、`:4276`）。`test-apply` 新增 5 条：同名重放 kept / 不留 (2) / 带 (2) 再放
+  kept / 仅大小写改名成功 / 再放 kept。
+- `A5-09`：`saveState` 的 catch 全吞（`/dir` 仍 200）。`saveState` 返回 `{ok}` 或 `{ok:false,code}`
+  （`EACCES/EPERM/EROFS ⇒ PERMISSION_NOT_GRANTED`；`ENOSPC/EDQUOT ⇒ QUOTA_EXCEEDED`；其余
+  `STORAGE_UNAVAILABLE`）；`/dir`、`/pick` 带 `stateWrite`（`src/host.ts:2134`、`:2146`）。客户端新增
+  `storageWarning`：可见 `data-kind=storage` 的 alert，带稳定码，独立于 `error`，不被随后的
+  `/api/library` 轮询清掉；成功切换清除（`src/client.ts:1951`、`:6989`）。
+- `/api/pick` 没像 `/dir` 一样清 `clearCoverCache`：新库同 id 会回旧库封面。`clearCoverCache` 移入
+  `setDirectory`（`src/host.ts:3326`），两个入口同路。
+- 暂停时封面上的 `.dshm-coverBars` 仍动画（看起来还在播）。暂停加 `.dshm-coverWrap--paused`，
+  CSS `animation-play-state:paused`（`src/client.ts:1282`、`:5094`）。
+- 全量门禁暴露另一条时序缺陷：无波形缓存时 `dispose()` → `stopWaveform()` 仍 `void saveWaveCache()`，
+  写空 `{"entries":{}}` 与测试目录清理竞态（ENOTEMPTY）。改为 `waveCache.size > 0` 才落盘
+  （`src/host.ts:3088`）；`test-token-lifetime` 在 dispose 后 100ms 断言 storages 无文件。
+
+视觉（同轮）：侧栏五项换成互异的四枚自绘图标（library 网格 / audio 波形 / video / recent 钟，
+`src/client.ts:1380`）；nav active 左侧指示条 + nav/chip/icon-button 的 hover·press 过渡；
+MV 海报卡 hover 抬升 + 缩略图 zoom + 播放钮缩放；刷新图标在 `scanning || loading` 时转
+（`dshm-glyphSpin`、`@keyframes dshm-spin`，reduced-motion 停）；行尾 `⋯` 换官方 ellipsis 图标；
+底部封面 hover 缩放。`prefers-reduced-motion` 覆盖新增动效。
+
+门禁：新套件 `test-state-write.mjs`（已注册 `run-all`，36 → 37）：只读 storages → `/dir` 得
+`stateWrite{ok:false,code:PERMISSION_NOT_GRANTED}`、无路径、原 state 文件未改、会话仍可扫；
+恢复后 `ok:true` 落盘；`/pick` 同 id 新库返回新封面（先预热缓存）。`test-client-shell` 增加
+alert 码 / refresh 后仍在 / 关闭消失 / 成功清除、paused 类、四枚 sidebar 图标、CSS 规则。
+对照（均重建 lib 后）：去掉 `track.path` 实参 → `test-apply` 6 条红；去掉 setDirectory 的
+`clearCoverCache` → state-write 红；`saveState` 失败也报 `ok:true` → state-write 红；客户端
+`stateWriteWarning` 置空 → client-shell 2 条红；去掉 paused 修饰类 → client-shell 红；无缓存也
+无条件 `saveWaveCache` → token-lifetime 红。全量 37 套绿、typecheck 0。

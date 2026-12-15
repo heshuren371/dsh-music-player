@@ -64,6 +64,9 @@ check('the pre-reload token is still accepted after the reload (cached client UR
 
 second.server.close();
 second.host.dispose();
+await new Promise((resolve) => setTimeout(resolve, 100));
+const leftovers = await fs.readdir(path.join(home, 'storages'));
+check('dispose without a waveform cache writes no state file (no post-teardown write)', leftovers.length === 0, JSON.stringify(leftovers));
 await fs.rm(home, { recursive: true, force: true });
 console.log(failures === 0 ? 'ALL PASS' : failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

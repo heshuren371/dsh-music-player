@@ -158,6 +158,8 @@ let importJobsState = [];
 let importJobSeq = 0;
 /** 模拟「宿主进程仍是旧版入口」：/api/dsh-music/* 一律 404，只有旧前缀会回话。 */
 let legacyOnly = false;
+/** /api/dir 的 stateWrite 结果：测试用它模拟「目录切了但设置写盘失败」。 */
+let dirStateWrite = { ok: true };
 const mockFetch = async (url, init) => {
   const target = String(url);
   calls.push(target);
@@ -170,6 +172,7 @@ const mockFetch = async (url, init) => {
     return new dom.window.Response(JSON.stringify({ hevc: body.hevc === true, av1: body.av1 === true }), { headers: { 'content-type': 'application/json' } });
   }
   if (suffix.includes('/api/dsh-music/library') || suffix.includes('/api/dsh-music/refresh')) return new dom.window.Response(JSON.stringify(library), { headers: { 'content-type': 'application/json' } });
+  if (suffix.includes('/api/dsh-music/dir')) return new dom.window.Response(JSON.stringify({ ...library, stateWrite: dirStateWrite }), { headers: { 'content-type': 'application/json' } });
   if (suffix.includes('/api/dsh-music/cover')) return new dom.window.Response('', { status: 404 });
   if (suffix.includes('/api/dsh-music/import-probe')) {
     return new dom.window.Response(JSON.stringify({
@@ -353,6 +356,13 @@ check('notification is silent (music is already playing)', notifications[0].opti
 await act(async () => { container.querySelector('.dshm-tbtn--play').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); });
 await settle(100);
 check('re-playing the same track does not spam the notification centre', notifications.length === 1, 'count=' + notifications.length);
+const pauseProbe = window.__dshMusicPlayer.media();
+await act(async () => { pauseProbe.dispatchEvent(new dom.window.Event('pause')); });
+await settle(30);
+check('pausing freezes the equalizer bars (the cover gets the paused modifier)', container.querySelector('.dshm-row--active .dshm-coverWrap--paused .dshm-coverBars i') !== null, container.querySelector('.dshm-coverWrap')?.className ?? 'missing');
+await act(async () => { pauseProbe.dispatchEvent(new dom.window.Event('play')); });
+await settle(30);
+check('resuming removes the paused modifier from the cover', container.querySelector('.dshm-coverWrap--paused') === null, container.querySelector('.dshm-coverWrap')?.className ?? 'missing');
 
 // ── 全屏播放器（Apple Music 风格，点底部封面弹出） ────────────────────────
 check('bottom-bar cover is the player entry point', container.querySelector('.dshm-nowCoverBtn') !== null);
@@ -426,6 +436,8 @@ check('frosted surfaces use Apple material saturation (saturate(180%))', pluginC
 check('press feedback is a scale(.92) like the Apple UI', pluginCss.includes('.dshm-playerRound:active:not(:disabled)') && pluginCss.includes('transform:scale(.92)'), 'press');
 check('prefers-reduced-motion disables the new animations', pluginCss.includes('@media (prefers-reduced-motion:reduce)') && /@media \(prefers-reduced-motion:reduce\)\{[^}]*\.dshm-player,\.dshm-player--closing/.test(pluginCss), 'reduced motion');
 check('the now-playing indicator reuses Apple\'s playing-bars idea', pluginCss.includes('@keyframes dshm-eq') && pluginCss.includes('.dshm-coverBars i{') && pluginCss.includes('.dshm-row:hover .dshm-coverBars,.dshm-queueRow:hover .dshm-coverBars{opacity:0}'), 'equalizer');
+check('the paused equalizer freezes in place instead of vanishing', pluginCss.includes('.dshm-coverWrap--paused .dshm-coverBars i{animation-play-state:paused}'), 'paused rule');
+check('the busy refresh spin uses a named keyframe that reduced-motion can stop', pluginCss.includes('@keyframes dshm-spin') && pluginCss.includes('.dshm-glyphSpin{') && pluginCss.includes('.dshm-glyphSpin{animation:none}'), 'spin rule');
 check('macOS overlay scrollbars (hidden until hover)', pluginCss.includes('.dshm-tableWrap::-webkit-scrollbar') && pluginCss.includes('.dshm-playerQueue:hover::-webkit-scrollbar-thumb'), 'scrollbars');
 check('keyboard focus ring is the Apple 3-4px halo', pluginCss.includes(':focus-visible{outline:none;box-shadow:0 0 0 3px color-mix'), 'focus halo');
 check('list rows use the 12px list-row radius token', pluginCss.includes('border-radius:12px'), 'row radius');
@@ -709,6 +721,8 @@ check('the fallback keeps the UI alive (no error bar)', container.querySelector(
     && nav('view.allSongs')?.textContent.includes('3') && nav('view.audio')?.textContent.includes('2')
     && nav('view.mv')?.textContent.includes('1') && nav('view.favorites')?.textContent.includes('0'),
     Array.from(container.querySelectorAll('.dshm-navItem')).map((button) => button.textContent).join(' | '));
+  const navGlyphHtml = (key) => nav(key)?.querySelector('.dshm-navGlyph svg')?.innerHTML ?? '';
+  check('each sidebar destination has its own glyph (grid / wave / video / clock), not one shared note', navGlyphHtml('view.allSongs').includes('<rect') && navGlyphHtml('view.audio').includes('M2.4 6.2') && navGlyphHtml('view.mv').includes('m11.6 7') && navGlyphHtml('view.recent').includes('<circle'), navGlyphHtml('view.audio').slice(0, 30));
   await act(async () => { nav('view.mv').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); });
   await settle(50);
   check('MV destination renders a poster grid',
@@ -757,6 +771,24 @@ check('the fallback keeps the UI alive (no error bar)', container.querySelector(
   check('an empty favorites destination explains itself and offers a way back', container.querySelectorAll('.dshm-row').length === 0 && String(container.querySelector('.dshm-empty')?.textContent).includes('empty.view') && container.querySelector('.dshm-empty .dshm-btn') !== null);
   await act(async () => { nav('view.allSongs').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); });
   await settle(40);
+
+  // I-09：设置写盘失败时宿主给 stateWrite：{ok:false,code}，客户端必须显式显示，
+  // 且它不能被随后的 /api/library 轮询（applyLibrary 清 error）顺手抹掉。
+  dirStateWrite = { ok: false, code: 'PERMISSION_NOT_GRANTED' };
+  await act(async () => { await api.setDir('/music'); });
+  await settle(40);
+  const storageAlert = container.querySelector('.dshm-error[data-kind="storage"]');
+  check('a failed state write surfaces an alert with its stable code', storageAlert !== null && storageAlert.getAttribute('role') === 'alert' && String(storageAlert.textContent).includes('error.stateWrite') && String(storageAlert.textContent).includes('PERMISSION_NOT_GRANTED'), storageAlert?.textContent ?? 'missing');
+  await act(async () => { await api.refresh(); });
+  await settle(40);
+  check('the persistence alert survives the library refresh that follows', container.querySelector('.dshm-error[data-kind="storage"]') !== null);
+  await act(async () => { container.querySelector('.dshm-error[data-kind="storage"] .dshm-errorClose')?.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); });
+  await settle(30);
+  check('dismissing the persistence alert removes it', container.querySelector('.dshm-error[data-kind="storage"]') === null);
+  dirStateWrite = { ok: true };
+  await act(async () => { await api.setDir('/music'); });
+  await settle(30);
+  check('a successful switch clears the storage warning', container.querySelector('.dshm-error[data-kind="storage"]') === null && api.getState().storageWarning === null);
 }
 
 // ── 旧命名体系（0.1.6 的 IconXxx16）同样要命中 ─────────────────────────────

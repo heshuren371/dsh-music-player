@@ -239,12 +239,10 @@ lib/host.js 的分派表  ←→  lib/index.js 的 FETCH_ROUTES  ←→  dsh-plu
 
 ### 2.13 错误不得被报告为成功
 
-`storage.zh.md:83`「失败的 cleanup 不得报告为已完成」是通用形态，适用所有持久化/副作用路径：
-
-- 吞掉写失败后仍返回成功是违规。现状 `A5-09`：`saveState` 全量吞错后 `/dir` 仍返回 `200`。
-- **持久化层必须有稳定错误码**（`storage.zh.md:87-93` 的五个码目前一个都没有），不能只靠
-  「有没有抛异常」表达。
-
+- 吞掉写失败后仍返回成功是违规。`/dir`、`/pick` 的 `stateWrite:{ok:false,code}` 报告失败，
+  客户端用 `storageWarning` 显示；`test-state-write` 覆盖。
+- **持久化层必须有稳定错误码**：`PERMISSION_NOT_GRANTED` / `QUOTA_EXCEEDED` / `STORAGE_UNAVAILABLE`，
+  不能只靠「有没有抛异常」表达。
 ### 2.14 能力 token 必须与 activation 生命周期对齐
 
 客户端会把 `/session` 下发的 token 基址缓存整个页面生命周期，而宿主每次热重载都会 `createHost()`。因此：

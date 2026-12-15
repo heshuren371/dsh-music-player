@@ -9,7 +9,7 @@ DSH 的本地音乐播放器插件，Web + Desktop 同一份包。改代码前�
 ```sh
 pnpm run build          # src/*.ts → lib/*.js（产物提交进仓库，改了 src 必须重建）
 pnpm run typecheck      # 类型棘轮：错误数只许变少（基线 0）
-npm test                # 产物新鲜度 + 逐文件严格 + 35 套回归（= check-build-fresh && check-strict && run-all）
+npm test                # 产物新鲜度 + 逐文件严格 + 37 套回归（= check-build-fresh && check-strict && run-all）
 pnpm run check:manifest # 只有动了 dsh-plugin.json 时才必跑；基线缺失时它 SKIP，SKIP ≠ 通过
 node scripts/check-whitespace.mjs  # 空白/冲突标记（npm test 已含；排除 lib/，理由见 docs/rules-detail.md）
 pnpm run dev            # tsc --watch：保存即重编，宿主按 lib/host.js 的 mtime 热重载
@@ -32,7 +32,7 @@ pnpm run dev            # tsc --watch：保存即重编，宿主按 lib/host.js 
 
 1. 改了 `src/` → 跑过 `pnpm run build`。
 2. `pnpm run typecheck` 0 错误（`noUnusedLocals`/`noUnusedParameters` 已开：死代码直接红）。
-3. `npm test` 35 套全绿。
+3. `npm test` 37 套全绿。
 4. 新增功能/修复 → 在 `run-all.mjs` 注册了回归套件。
 5. 新增断言 → 做过对照：把缺陷改回去，断言必须变红（见「审计与迭代协议」第 7 条）。
 6. 改了文档 → README ≤ 220 行，深度材料进 `docs/`。
@@ -85,8 +85,8 @@ endpoints ←→ `Track`→`PayloadTrack` 白名单投影 ←→ 客户端 `Musi
 请求 Host；③ 被豁免栅栏的端点不得承担读能力，凭证不得进入任何持久通道。token 通道既不走平台
 鉴权也不走插件栅栏，**唯一防线是保密性**。 → [细则](docs/rules-detail.md#212)
 
-**失败不得报告为成功**。吞掉写失败仍返回 200 是违规：`saveState` 全量吞错后 `/dir` 仍 200
-（缺口登记在台账）；持久化层需要有稳定错误码。
+**失败不得报告为成功**。持久化失败带稳定错误码与可见提示：`/dir`、`/pick` 的
+`stateWrite:{ok:false,code}` → `storageWarning`（`test-state-write`）。
 
 能力 token 与 activation 生命周期对齐。token 必须钉在进程上（`Symbol.for` + `globalThis`），
 不得随 `createHost()` 轮换；消费者缓存要带 TTL 且失败时作废重取。判断症状归属：`/api/mv` 是相对
@@ -162,7 +162,7 @@ MV 转码缓存。转封装/转码产物落在插件数据区（`$DSH_HOME/stora
 | I-06 | teardown 后不得再启动（timer / 在飞 await / 子进程 / 全局键 / DOM） | 卸载后请求风暴、孤儿进程 | `test-poll-teardown`、`test-teardown-race`、`test-mv-teardown`、`test-client-activation` |
 | I-07 | 凭据不进日志 / 落盘 / 持久通道 | 同机可读库内文件 | `test-audit` 凭据扫描 |
 | I-08 | 偏离 plan、降级信任边界必须显式报告 | 静默降级 | `test-audit` |
-| I-09 | 失败不得被报告为成功 | 以为保存了其实没写 | 无门禁覆盖（缺口登记在台账） |
+| I-09 | 失败不得被报告为成功 | 以为保存了其实没写 | `test-state-write` |
 | I-10 | `src/` 与 `lib/` 一致；`lib/` 不得手改 | 发出去的还是旧行为 | `check-build-fresh` |
 | I-11 | 类型错误只许变少；允许清单只许加 | 类型质量倒退 | `typecheck-ratchet`、`check-strict` |
 | I-12 | 不留死代码 | 维护成本与误读 | `noUnusedLocals` / `noUnusedParameters` |
